@@ -80,6 +80,31 @@ you edit `paginmapo.lua` here, keep it byte-identical to the upstream copies** �
 diverging it silently breaks the shared contract. Prefer fixing it upstream and
 re-vendoring. Most `marjenoti` work touches only `main.lua`.
 
+## Coordination with the plugin family (pluginaro)
+
+marjenoti is a **provider** for keyreader's visel; it has no gamepad code and must not get any.
+Sibling repos: `keyreader` (with `visel`), `kopad` (gamepad), `textolimiti`, `kotheme`,
+`frontespico`; each is its own GitHub repo and carries the same rules in its own `CLAUDE.md`.
+
+- The one integration: `main.lua` registers `visel.ext.marjenoti.note_jump` via
+  `Pluginaro.register("visel", {...})`. The registration itself carries the data:
+  `get_targets({ui, doc})` returns an array of xpointers of annotations that have a note and are
+  on the current page, sorted top-to-bottom, left-to-right (`MarginNotes:_note_targets`). visel
+  owns the **N** key and reads this lazily; the toggle lives in keyreader's menu → *Extensions*.
+- That return shape and the `(visel, marjenoti, note_jump)` triple are a contract with
+  keyreader. Change them only together with `visel/controller.lua` (`Visel:_note_jump`), and name
+  the other repo's commit in each commit message.
+- Rules: no plugin `require`s another; opt-in (`default_enabled = false`, literally); absence-tolerant
+  in both directions (without visel the registration is inert, and nothing here may depend on it);
+  re-registering on every document open is normal (fresh closure over the current instance).
+- Pad access to "jump to next note" is **not** marjenoti's job. It would be a new optional method in
+  visel's `gamepad_select` `provide` table plus a route in kopad.
+- `pluginaro.lua` is vendored like `paginmapo.lua`: edit the canonical copy in `koreader-konfig`
+  `lib/` and run `bin/sync-pluginaro.fish`, never the local file.
+- Working copies: develop in `~/utensili/koreader/marjenoti`;
+  `~/modi/koreader/koplugins/marjenoti.koplugin` is a submodule checkout of the same repo used for
+  deployment — pull there after pushing, do not commit there.
+
 ## Fonts & settings
 
 - Best-serif autodetection at module load walks a priority list
