@@ -9,11 +9,13 @@ annotation notes in the right page margin next to their highlights — like
 glosses in a critical edition. *Marjenoti* = Esperanto *marĝeno* (margin) +
 *noto* (note).
 
-There is no compiler, package manager, linter config, or test suite in this
-repo. "Running" means loading the plugin inside a KOReader install; all
-`require(...)` targets (`ui/widget/...`, `datastorage`, `device`, …) resolve
-against KOReader's runtime, not anything vendored here. You cannot execute
-these files standalone.
+There is no compiler, package manager or linter config in this repo. "Running"
+means loading the plugin inside a KOReader install; all `require(...)` targets
+(`ui/widget/...`, `datastorage`, `device`, …) resolve against KOReader's
+runtime, not anything vendored here, so `main.lua` cannot run standalone.
+The pure logic (stacking notes, page filter, text-block edge) lives in
+`marjenoti_layout.lua`; tests run under plain Lua from the repo root:
+`lua tests/layout_test.lua` and `lua tests/main_test.lua` (main.lua on stubs).
 
 ## Files
 
@@ -21,6 +23,7 @@ these files standalone.
 |---|---|
 | `main.lua` | The plugin. `MarginNotes = Widget:extend{...}`, registered as a KOReader **view module**. |
 | `_meta.lua` | Plugin manifest (name / fullname / description) KOReader reads to list the plugin. |
+| `marjenoti_layout.lua` | Pure Lua (no KOReader modules): page filter, text-block edge from page margins, note stacking with one-line cut and `+N` marker. Tested in `tests/`. |
 | `paginmapo.lua` | Vendored CRengine word/sentence extractor. Only `collect_words` is used here. |
 | `README.md` | User-facing install/usage. |
 
@@ -35,7 +38,7 @@ repo into KOReader's `plugins/` dir under that name, then restart KOReader:
 ~/.var/app/rocks.koreader.KOReader/config/koreader/plugins/marjenoti.koplugin/   # Flatpak
 ```
 
-There is no automated test — verification is manual: open a reflowable doc
+Tests cover the pure logic only; on-device verification is manual: open a reflowable doc
 (EPUB/FB2) that has annotation notes and confirm the margin boxes render,
 stack without overlap, and survive font-size / reflow changes. Font controls
 live under *Tools → Marjenoti*.
@@ -65,12 +68,11 @@ The notes pin to the **right edge of the text block**, not the screen edge, so
 a short mid-line highlight doesn't drag a note into the running text.
 `_text_block_right()`:
 
-- Reflowable docs (`doc.info.has_pages == false`): `paginmapo.collect_words`
-  returns visible words with screen boxes; the max `sbox.x + sbox.w` is the
-  real text-block right edge. This mirrors sibling-plugin `vortuyo`'s
-  `min_x_left` logic on the opposite margin.
-- Paged docs (PDF) or if `paginmapo` fails to load: falls back to
-  `floor(sw * 0.78)`.
+- Reflowable docs (`doc.info.has_pages == false`): `sw - doc:getPageMargins().right`
+  (`Layout.text_block_right`). `paginmapo.collect_words` is only a fallback if the
+  margins are unavailable: it stops after 400 words, so on a two-column or
+  small-type page it never reaches the right column.
+- Paged docs (PDF) or if neither works: falls back to `floor(sw * 0.78)`.
 
 ## `paginmapo.lua` is vendored, shared code
 
