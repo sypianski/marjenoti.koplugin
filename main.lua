@@ -343,9 +343,23 @@ end
 function MarginNotes:_font_list()
     -- Enumerate all fonts KOReader has registered (bundled + user-imported),
     -- sorted alphabetically. This mirrors what KOReader's own font picker shows.
-    local names = {}
-    for name, _ in pairs(Font.fonts) do
-        table.insert(names, name)
+    -- Font.fonts no longer exists in current KOReader (its absence crashed the
+    -- whole app every time the main menu opened): the registered names are the
+    -- keys of Font.fontmap, and the files on disk come from FontList.
+    local seen, names = {}, {}
+    local function add(name)
+        if type(name) == "string" and name ~= "" and not seen[name] then
+            seen[name] = true
+            table.insert(names, name)
+        end
+    end
+    for name, _ in pairs(Font.fonts or Font.fontmap or {}) do add(name) end
+    local ok, FontList = pcall(require, "fontlist")
+    if ok and FontList and FontList.getFontList then
+        local ok_l, list = pcall(FontList.getFontList, FontList)
+        if ok_l and type(list) == "table" then
+            for _, path in ipairs(list) do add(tostring(path):match("([^/]+)$")) end
+        end
     end
     table.sort(names)
     return names
