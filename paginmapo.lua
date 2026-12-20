@@ -281,15 +281,25 @@ end
 -- SAME module instance; this module-level cache is therefore shared across
 -- all consumers in one process, with no inter-plugin coordination.
 --
--- Invalidation is by PAGE IDENTITY, never a wall-clock timer: the key is the
--- top-of-view xpointer plus the screen dimensions.  Any page-turn or scroll
--- moves the top xpointer; any rotation changes the screen dims — either one
--- misses the cache and forces a fresh scan.  A cached result can thus only
--- ever serve the burst of consumer callbacks fired synchronously for ONE
--- page event; it can never survive to the next event, so there is no
--- long-lived stale window.  When no key can be derived (nil xpointer) the
--- result is not cached and any previous entry is dropped, so a wrong entry
--- is never served.
+-- Invalidation is by PAGE + LAYOUT IDENTITY, never a wall-clock timer.  The
+-- key (layout_key) is built from:
+--   * the top-of-view xpointer      — any page-turn moves it;
+--   * doc:getCurrentPos()           — a scroll by a few pixels keeps the top
+--                                     xpointer but shifts every word;
+--   * doc:getDocumentRenderingHash(true) — crengine's own rendering hash
+--     (lvdocview.cpp / lvtinydom.h getRenderingHash: page width/height after
+--     margins, doc flags, node style hash, stylesheet hash incl. default font
+--     face/size and interline; `true` adds full height and page count).  A
+--     font, size, interline, margin, justification or view-mode change can
+--     leave the first word of the page where it was, but always changes this
+--     hash — ReaderRolling:updatePos uses the very same value to notice a
+--     re-render;
+--   * the screen dimensions         — rotation.
+-- Missing methods (test doubles, non-crengine documents) contribute a "-" so
+-- the key degrades to the old page-only identity rather than failing.  When
+-- no top xpointer can be read the result is not cached and any previous
+-- entry is dropped, so a wrong entry is never served.  WordSource.invalidate()
+-- drops the entry explicitly (for consumers that react to layout events).
 --
 -- Consumers MUST treat the returned table as read-only — it is shared.  All
 -- current consumers (marjenoti, vortpaf, collect_sentences_from_words) only
@@ -301,7 +311,19 @@ local _ok_dev, _Device = pcall(require, "device")
 local _cache = { doc = nil, key = nil, words = nil }
 local _stats = { compute = 0, hit = 0 }
 
-local function page_key(doc, screen_h)
+-- Call doc:<name>(...) when the method exists; "-" otherwise or on error.
+local function doc_value(doc, name, ...)
+    local f = doc[name]
+    if type(f) ~= "function" then return "-" end
+    local ok, v = pcall(f, doc, ...)
+    if not ok or v == nil then return "-" end
+    return tostring(v)
+end
+
+-- Cache key for the words visible right now, or nil when the page cannot be
+-- identified.  Pure function of the document object (and the screen width),
+-- exposed for tests.
+function WordSource.layout_key(doc, screen_h)
     local ok, top = pcall(doc.getXPointer, doc)
     if not ok or not top then return nil end
     local sw = 0
@@ -309,11 +331,20 @@ local function page_key(doc, screen_h)
         local ok_w, w = pcall(_Device.screen.getWidth, _Device.screen)
         if ok_w and w then sw = w end
     end
-    return top .. "|" .. tostring(screen_h) .. "x" .. tostring(sw)
+    return table.concat({
+        top,
+        doc_value(doc, "getCurrentPos"),
+        doc_value(doc, "getDocumentRenderingHash", true),
+        tostring(screen_h) .. "x" .. tostring(sw),
+    }, "|")
+end
+
+function WordSource.invalidate()
+    _cache.doc, _cache.key, _cache.words = nil, nil, nil
 end
 
 function WordSource.collect_words(doc, screen_h)
-    local key = page_key(doc, screen_h)
+    local key = WordSource.layout_key(doc, screen_h)
     if key and _cache.doc == doc and _cache.key == key and _cache.words then
         _stats.hit = _stats.hit + 1
         logger.dbg("paginmapo: collect_words CACHE HIT", key,
