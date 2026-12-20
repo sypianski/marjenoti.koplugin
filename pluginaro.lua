@@ -546,4 +546,68 @@ function Pluginaro.build_ext_menu(self_name, label_prefix)
     return rows
 end
 
+
+----------------------------------------------------------------------
+-- Vendored-copy check (TASK-18; decision PC-009 in ~/utensili/koreader/decyzje)
+--
+-- Every consumer plugin ships its own copy of this file, but require("pluginaro")
+-- resolves through ONE process-wide package.loaded: the copy that loads
+-- first serves every plugin.  (KOReader PluginLoader:_load puts a plugin's
+-- root first on package.path only while its main.lua runs, then appends
+-- every plugin dir; nothing clears package.loaded.)  Copies are meant to be
+-- byte-identical; after a partial update (one plugin from the gallery) they
+-- are not, and the others silently run untested code.  So, once per process
+-- and on the next UI tick after loading, this copy compares its own source
+-- with every other pluginaro.lua on package.path and logs a warning naming the
+-- copies that differ.  Detection is by content, so it works even when
+-- someone forgets to bump VENDORED_VERSION; the number only makes the log
+-- line readable.  Bump it on every change of the canonical lib/pluginaro.lua.
+----------------------------------------------------------------------
+local VENDORED_VERSION = 1
+Pluginaro.VERSION = VENDORED_VERSION
+
+local function vendored_read(p)
+    local f = io.open(p, "rb")
+    if not f then return nil end
+    local s = f:read("*a")
+    f:close()
+    return s
+end
+
+-- Returns the list of differing copies ({ path=, version= }) and logs them.
+-- `self_file` is this copy's path, `path` a package.path-style string.
+function Pluginaro._vendored_check(name, self_file, path)
+    local mine = self_file and vendored_read(self_file)
+    if not mine then return {} end
+    local seen, differing = { [self_file] = true }, {}
+    for tmpl in (path or package.path):gmatch("[^;]+") do
+        local p = (tmpl:gsub("%?", name))
+        if not seen[p] then
+            seen[p] = true
+            local src = vendored_read(p)
+            if src and src ~= mine then
+                local v = src:match("local VENDORED_VERSION%s*=%s*(%d+)")
+                table.insert(differing, { path = p, version = tonumber(v) })
+            end
+        end
+    end
+    for _, d in ipairs(differing) do
+        logger.warn(("vendored %s: loaded copy %s (v%d) differs from %s (v%s);"
+            .. " every plugin uses the loaded one — update all plugins together"):format(
+            name, self_file, VENDORED_VERSION, d.path, d.version and tostring(d.version) or "?"))
+    end
+    return differing
+end
+
+do
+    local src = debug and debug.getinfo and debug.getinfo(1, "S")
+    local self_file = src and type(src.source) == "string" and src.source:match("^@(.+)$")
+    local ok_ui, ui_manager = pcall(require, "ui/uimanager")
+    if self_file and ok_ui and type(ui_manager) == "table" and ui_manager.nextTick then
+        ui_manager:nextTick(function()
+            pcall(Pluginaro._vendored_check, "pluginaro", self_file, package.path)
+        end)
+    end
+end
+
 return Pluginaro
